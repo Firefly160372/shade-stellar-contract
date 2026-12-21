@@ -55,7 +55,7 @@ cargo test -p shade tests::test_upgrade::test_state_persists_after_upgrade -- --
 For crates using the `tests/` directory layout, each file is its own binary and `--test` selects it by file stem:
 
 ```bash
-cargo test -p shade --test test_integration
+cargo test -p shade --test <test-file-stem>
 ```
 
 ### Useful flags
@@ -68,13 +68,40 @@ cargo test -p shade --test test_integration
 | `--no-fail-fast` | Keeps going after a crate fails, so you see every failure in one run. |
 | `-- --test-threads=1` | Serializes tests; useful when you are reading interleaved output. |
 
+## Test fixtures
+
+### The account WASM fixture
+
+`shade`'s tests deploy merchant accounts from the committed fixture `contracts/shade/src/tests/fixtures/account.wasm`. That file is built from the `account` contract source by `make fixtures` and is committed to the repository.
+
+If the committed fixture falls behind the `account` source, tests run without `cargo test` may exercise old account code and see different results from CI. CI guards against this by rebuilding the fixture and failing if the build produces a different file.
+
+**Before running the test suite locally, and whenever you change the `account` contract, run:**
+
+```bash
+make fixtures
+```
+
+Then commit the updated `contracts/shade/src/tests/fixtures/account.wasm` alongside your source changes. CI runs `make fixtures` and fails with a diff if the committed fixture does not match the current `account` source, so a stale fixture will block the pull request.
+
+To check locally without running the whole suite:
+
+```bash
+make fixtures
+git diff --exit-code contracts/shade/src/tests/fixtures/account.wasm
+```
+
+If the diff is empty, the committed fixture is up to date. If not, run `make fixtures` and commit the result.
+
+> **Note:** The fixture build is expected to be byte-for-byte reproducible across CI and local machines. If your local build produces a different file for the same source, check that your Rust toolchain matches the one pinned in the repository before committing.
+
 ## Test layout
 
 Tests live inside each crate.
 
 ### In-crate unit tests (`src/tests/mod.rs`)
 
-Test modules live inside the crate's own source tree and are compiled as part of the crate under `#[cfg(test)]`. They can reach private items, internal components, and storage keys directly.
+Test modules live inside the crate's own source tree and are compiled as part of the crate under `#[cfg(test)]. They can reach private items, internal components, and storage keys directly.
 
 Both crates use this layout.
 
@@ -86,7 +113,7 @@ It has three levels. The crate root declares the module:
 pub mod tests;
 ```
 
-[`contracts/shade/src/tests/mod.rs`](../../contracts/shade/src/tests/mod.rs) then declares every test file:
+[`contracts/shade/src/tests/mod.rs]([../../contracts/shade/src/tests/mod.rs) then declares every test file:
 
 ```rust
 pub mod test;
@@ -95,11 +122,11 @@ pub mod test_access_control;
 // … one line per file in contracts/shade/src/tests/
 ```
 
-And each file opens with an inner `#[cfg(test)] attribute, then imports through `crate::`:
+And each file opens with an inner `#![cfg(test)]` attribute, then imports through `crate::`:
 
 ```rust
 // contracts/shade/src/tests/test_upgrade.rs
-#[cfg(test)]
+#![cfg(test)]
 use crate::shade::{Shade, ShadeClient};
 use crate::types::DataKey;
 use soroban_sdk::testutils::{Address as _, Events as _};
@@ -114,23 +141,6 @@ let stored_admin: Address = env.as_contract(&contract_id, || {
 });
 ```
 
-## Test fixtures
-
-### The account fixture
-
-The `shade` tests deploy merchant accounts from the committed WASM fixture [`contracts/shade/src/tests/fixtures/account.wasm`](../../contracts/shade/src/tests/fixtures/account.wasm). That file is generated from the `account` contract source by `make fixtures` and is committed to the repository.
-
-If you change anything in the `account` contract, you must rebuild the fixture before running the `shade` tests:
-
-```bash
-make fixtures
-git add contracts/shade/src/tests/fixtures/account.wasm
-```
-
-The fixture build is reproducible on CI and local machines when the toolchain version matches. CI rebuilds the fixture before running the tests and fails if the committed fixture does not match the rebuilt one. The CI output will tell you to run `make fixtures` and commit the result.
-
-The fixture is committed rather than generated in a `build.rs` or test setup step so that tests do not pay the cost of a WASM build on every run. The tradeoff is that contributors must remember to rebuild the fixture when the account source changes — which is why CI enforces it.
-
 ## Test snapshots
 
 ### What generates them
@@ -143,7 +153,7 @@ Files land under a `test_snapshots/` directory at the crate root, with the test'
 contracts/shade/test_snapshots/tests/test_upgrade/test_state_persists_after_upgrade.1.json
 ```
 
-The trailing number distinguishes multiple `Env` instances created within one test. Running with `-- --nocapture` prints a `Writing test snapshot file for test … ` line per file written.
+The trailing number distinguishes multiple `Env` instances created within one test. Running with `-- --nocapture prints a `Writing test snapshot file for test …` line per file written.
 
 ### What they capture
 
@@ -214,7 +224,7 @@ let env = Env::new_with_config(EnvTestConfig {
 
 1. Name the file `test_<subject>.rs` — `test_invoice_expiry.rs`, `test_platform_fee.rs`. Feature-numbered names (`test_feature_211.rs`) exist for work tracked to a specific issue; prefer a descriptive name for anything else.
 2. Put it in `src/tests/`.
-3. Start an in-crate file with `#[cfg(test)]` as its first line.
+3. Start an in-crate file with `#![cfg(test)]` as its first line.
 4. **Register it.** In `src/tests/`, add a `pub mod test_<subject>;` line to that crate's `mod.rs`. An unregistered file compiles as nothing and silently runs zero tests. Files under `tests/` need no registration.
 5. Name each test function `test_<behavior>` and make the name describe the assertion, not the call: `test_state_persists_after_upgrade`, not `test_upgrade_2`.
 
@@ -262,7 +272,7 @@ assert!(client.has_role(&user, &Role::Manager));
 
 ```rust
 // contracts/shade/src/tests/test_admin_transfer.rs
-use soroban_sdk:(testutils::{MockAuth, MockAuthInvoke};
+use soroban_sdk::testutils::{MockAuth, MockAuthInvoke};
 
 let env = Env::default();                       // note: no mock_all_auths
 let (client, _admin) = setup_test(&env);
@@ -272,12 +282,12 @@ env.mock_auths(&[MockAuth {
     invoke: &MockAuthInvoke {
         contract: &client.address,
         fn_name: "propose_admin_transfer",
-        args: (&malicious, &new_admin).as::val(&env),
+        args: (&malicious, &new_admin).into_val(&env),
         sub_invokes: &[],
     },
 }]);
 
-let result = client.try_propose_admin_transfer(&malicious, &lew_admin);
+let result = client.try_propose_admin_transfer(&malicious, &new_admin);
 assert!(result.is_err());
 ```
 
@@ -287,9 +297,9 @@ Here `malicious` really does sign the call, so the test proves the contract's ow
 
 ### Asserting on expected panics and errors
 
-Two forms, and they are not interchangeable.
+I Two forms, and they are not interchangeable.
 
-**`#[sould_panic] asserts the whole call traps, matching on the rendered host error.** The number is the discriminant from that crate's error enum ([`contracts/shade/src/errors.rs`](../../contracts/shade/src/errors.rs)):
+**`#[should_panic]`** asserts the whole call traps, matching on the rendered host error. The number is the discriminant from that crate's error enum ([`contracts/shade/src/errors.rs`](../../contracts/shade/src/errors.rs)):
 
 ```rust
 #[should_panic(expected = "HostError: Error(Contract, #2)")]
