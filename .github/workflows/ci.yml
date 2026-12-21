@@ -44,7 +44,7 @@ jobs:
       - name: Rebuild account fixture
         run: make fixtures
 
-      - name: Check account fixture is up to date
+      - name: Verify account fixture is up to date
         run: |
           if ! git diff --exit-code contracts/shade/src/tests/fixtures/account.wasm; then
             echo "::error::The committed account.wasm fixture is stale."
